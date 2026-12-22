@@ -159,6 +159,14 @@ class NavigatorService {
     }
   }
 
+  void revealActiveChat() {
+    closeSections();
+    final view = ChatsSvc.activeChat?.controller?.viewOwner;
+    if (view is! State || !view.mounted) return;
+    final route = ModalRoute.of(view.context);
+    if (route != null) Navigator.of(view.context).popUntil((r) => r == route);
+  }
+
   Future<dynamic> pushSettings(BuildContext context, Widget widget, {Bindings? binding}) async {
     binding?.dependencies();
     return push(context, widget);

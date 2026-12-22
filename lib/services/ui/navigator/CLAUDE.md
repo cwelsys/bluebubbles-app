@@ -24,6 +24,7 @@ NavigationSvc.pushAndRemoveUntil(context, widget, pred)   // the chat pane; clos
 NavigationSvc.openSettings(initialPage: page)             // Settings section, or switch page if it's already open
 NavigationSvc.openFindMy()                                // Find My section
 NavigationSvc.closeSections()                             // remove Settings and Find My, revealing the chat list and chat
+NavigationSvc.revealActiveChat()                          // close sections and pop pages covering the open chat, keeping its view
 NavigationSvc.pushSettings(context, widget)               // a page inside Settings (same as push while Settings is open)
 NavigationSvc.pushAndRemoveSettingsUntil(context, w, p)   // swap Settings' right pane page (split view) or push (phone)
 NavigationSvc.back()                                      // what Esc and system back do; false when there was nothing to go back from

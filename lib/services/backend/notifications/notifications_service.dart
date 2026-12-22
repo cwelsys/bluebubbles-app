@@ -595,7 +595,10 @@ class NotificationsService {
   }
 
   Future<void> _openChat(Chat chat) async {
-    if (ChatsSvc.activeChat?.chat.guid != chat.guid && Get.context != null) {
+    final activeChat = ChatsSvc.activeChat;
+    if (activeChat?.chat.guid == chat.guid) {
+      if (activeChat!.isCovered.value) NavigationSvc.revealActiveChat();
+    } else if (Get.context != null) {
       NavigationSvc.pushAndRemoveUntil(Get.context!, ConversationView(chat: chat), (route) => route.isFirst);
     }
   }
