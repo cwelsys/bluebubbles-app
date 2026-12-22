@@ -9,9 +9,9 @@ import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/misc/t
 import 'package:bluebubbles/app/wrappers/stateful_boilerplate.dart';
 import 'package:bluebubbles/helpers/helpers.dart';
 import 'package:bluebubbles/database/models.dart';
-import 'package:bluebubbles/app/state/message_state.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/services/ui/chat/send_data.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/shared/transcript_metrics.dart';
 import 'package:bluebubbles/utils/desktop_sound.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -33,7 +33,8 @@ class _SendAnimationState extends CustomState<SendAnimation, SendData, Conversat
   // The padding applied to the ConversationTextField in its closed state
   // (bottom: 10 + top: 10) plus
   // the visual gap between the text field top edge and the bottom of the message list.
-  static const double _textFieldVerticalPadding = 17.5;
+  // Doesn't include the padding below the newest bubble inside its row (TranscriptMetrics.partSpacing).
+  static const double _textFieldVerticalPadding = 15.5;
 
   // Fallback typing-indicator height when the row hasn't been laid out yet.
   static const double _typingIndicatorFallbackHeight = 50.0;
@@ -97,6 +98,8 @@ class _SendAnimationState extends CustomState<SendAnimation, SendData, Conversat
       _textFieldSize +
       focusInfoSize +
       _textFieldVerticalPadding +
+      // The newest bubble sits this far above the bottom of the list
+      TranscriptMetrics.current.partSpacing +
       _typingIndicatorOffset +
       _pillRowOffset +
       _platformVerticalOffset;
@@ -321,7 +324,7 @@ class _SendAnimationState extends CustomState<SendAnimation, SendData, Conversat
   Widget build(BuildContext context) {
     final typicalWidth = message?.isBigEmoji ?? false
         ? NavigationSvc.width(context)
-        : NavigationSvc.width(context) * MessageState.maxBubbleSizeFactor - 40;
+        : TranscriptMetrics.current.maxBubbleWidth(context) - 40;
     const duration = 450;
     const curve = Curves.easeInOut;
     const buttonSize = 88;
@@ -361,12 +364,7 @@ class _SendAnimationState extends CustomState<SendAnimation, SendData, Conversat
               scale: (1 - value) < .5 ? lerpDouble(1.1, .9, (1 - value) / .5) : lerpDouble(.9, 1, (.5 - value) / .5),
               alignment: Alignment.centerRight,
               child: ClipPath(
-                clipper: TailClipper(
-                  isFromMe: true,
-                  showTail: true,
-                  connectLower: false,
-                  connectUpper: false,
-                ),
+                clipper: TailClipper(BubbleStyle.current(isFromMe: true, hasTail: true)),
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                   child: Container(

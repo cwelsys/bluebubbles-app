@@ -87,9 +87,6 @@ class ServerDetails {
 
   bool get isV2Server => apiVersions?.contains(2) ?? false;
 
-  /// Known to be a 1.x server, which a fetch of its details has confirmed.
-  bool get isV1Server => apiVersions != null && !isV2Server;
-
   // v2 reports a 1.x feature level, which gates as usual. A 2.x would score 200 by the formula below, under several
   // 1.x thresholds. Gate a feature 1.x servers have on this; one only v2 has, on isV2Server
   int get _featureCode =>
@@ -190,6 +187,11 @@ class ServerDetails {
   /// outgoing calls are switched on isn't in `server/info`; the route's refusal says which to turn on.
   bool get supportsFaceTimeCalls => isV2Server;
 
+  /// Vote in polls and add choices to them (`/api/v2/message/poll`): a v2 server on macOS 26 (Tahoe) or newer, where
+  /// Polls arrived, through the Private API. Showing a poll needs nothing from the server: every server sends the
+  /// payloads it's drawn from.
+  bool get supportsPolls => isV2Server && isMinTahoe;
+
   /// macOS version as a display string, e.g. "14.2".
   String get macOSVersionString => '$macOSVersion.$macOSMinorVersion';
 
@@ -218,5 +220,6 @@ class ServerDetails {
   /// macOS Sequoia (15.0) or newer.
   bool get isMinSequoia => macOSVersion >= 15;
 
+  /// macOS Tahoe (26.0) or newer.
   bool get isMinTahoe => macOSVersion >= 26;
 }

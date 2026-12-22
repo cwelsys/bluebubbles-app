@@ -52,7 +52,8 @@ class ConversationViewController extends StatefulController with GetSingleTicker
   // message view items
   RxBool get showTypingIndicator => TypingIndicatorSvc.remoteTyping(chat.guid);
   final RxBool showScrollDown = false.obs;
-  final RxDouble timestampOffset = 0.0.obs;
+  /// How far the iOS timestamp drawer is pulled open (see [TimestampDrawer]); owned and driven by [MessagesView].
+  Animation<double>? timestampDrawer;
   final RxBool inSelectMode = false.obs;
   final RxList<Message> selected = <Message>[].obs;
   final RxList<MessageEditEntry> editing = <MessageEditEntry>[].obs;
@@ -79,6 +80,14 @@ class ConversationViewController extends StatefulController with GetSingleTicker
   /// State so a grid stays expanded after scrolling off screen and back, for as
   /// long as the conversation is open.
   final Set<String> expandedCollectionGrids = {};
+
+  /// Messages whose delivered / read label the user tapped open (by GUID). A message's parts are separate list rows,
+  /// so the tap (on any part) and the label (below the last part) can't share widget state.
+  final RxSet<String> receiptsShown = <String>{}.obs;
+
+  void toggleReceiptShown(String guid) {
+    if (!receiptsShown.remove(guid)) receiptsShown.add(guid);
+  }
 
   /// True while any route is pushed on top of the conversation view route (e.g.
   /// ConversationDetails). Used by onAppResume to skip keyboard auto-focus on mobile.

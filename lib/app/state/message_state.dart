@@ -5,6 +5,8 @@ import 'package:bluebubbles/app/state/attachment_state.dart';
 import 'package:bluebubbles/app/state/handle_state.dart';
 import 'package:bluebubbles/app/wrappers/stateful_boilerplate.dart';
 import 'package:bluebubbles/database/models.dart';
+import 'package:bluebubbles/helpers/types/extensions/extensions.dart';
+import 'package:bluebubbles/helpers/ui/message_effect_helpers.dart';
 import 'package:bluebubbles/helpers/ui/reaction_helpers.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:collection/collection.dart';
@@ -81,9 +83,20 @@ class MessageState extends StatefulController {
   /// the animation has been kicked off so it can be retriggered later.
   final RxnInt playEffectPart = RxnInt(null);
 
-  /// Whether the bubble effect for this message has already been auto-played
-  /// once. Prevents the animation from firing again on subsequent renders.
-  /// Manual replay via the replay button always works regardless of this flag.
+  /// Bumped to play this message's full-screen effect (balloons, confetti,
+  /// spotlight, ...).  Deliberately carries no part index: the animation covers
+  /// the whole conversation, and the only per-part input it needs is the
+  /// bubble's on-screen rect.  [BubbleEffects] for part 0 owns that rect (via
+  /// its GlobalKey) and is what turns this into a `play-effect` event.
+  final RxInt playScreenEffect = 0.obs;
+
+  /// Whether this message's send effect has already been played once — the flag
+  /// that stops effects replaying every time the chat is opened.  Persisted, and
+  /// shared by both kinds of effect, which is unambiguous because a message
+  /// carries exactly one: for a bubble effect it is set once that message's own
+  /// animation has run, for a screen effect only on the *newest* such message in
+  /// the chat (see [pendingScreenEffectMessage]).  Manual replay from the message
+  /// properties row always works regardless of this flag.
   final RxBool hasEffectPlayed;
 
   /// Whether this message's details menu is open, so its stickers can get out of the way.
@@ -209,7 +222,7 @@ class MessageState extends StatefulController {
 
   /// Stickers drawn on [part]'s bubble. Same matching rules as [tapbacksForBubble].
   List<Message> stickersForBubble(MessagePart part) =>
-      _associatedForBubble(part, (e) => e.associatedMessageType == "sticker");
+      _associatedForBubble(part, (e) => e.associatedMessageType == ReactionTypes.PLACED_STICKER);
 
   List<Message> _associatedForBubble(MessagePart part, bool Function(Message) test) {
     final matches = associatedMessages.where(test);
@@ -242,18 +255,16 @@ class MessageState extends StatefulController {
     return sender?.displayName.value ?? message.handleRelation.target?.displayName ?? 'Unknown';
   }
 
-  /// Adjacent messages for layout context (set by MessageHolder in initState)
+  /// Adjacent messages for layout context (set by the message's rows in initState)
   Message? oldMessage;
   Message? newMessage;
 
-  /// Parent conversation view controller (set by MessageHolder in initState)
+  /// Parent conversation view controller (set by the message's rows in initState)
   ConversationViewController? cvController;
 
   StreamSubscription? _sub;
   bool built = false;
   bool _partsCached = false;
-
-  static const maxBubbleSizeFactor = 0.75;
 
   // ========== End Widget Controller Fields ==========
 
@@ -280,7 +291,7 @@ class MessageState extends StatefulController {
         associatedMessageType = RxnString(message.associatedMessageType),
         associatedMessagePart = RxnInt(message.associatedMessagePart),
         errorMessage = RxnString(message.errorMessage),
-        hasError = (message.error > 0).obs,
+        hasError = isMessageFailure(message.error, isFromMe: message.isFromMe).obs,
         isSending = (message.guid?.startsWith('temp') == true && message.error == 0).obs,
         isSent = (!(message.guid?.startsWith('temp') ?? false)).obs,
         isReaction = message.isReaction.obs,
@@ -323,10 +334,25 @@ class MessageState extends StatefulController {
     playEffectPart.value = part;
   }
 
-  /// Marks this message's bubble effect as having been played once.
+  /// Plays whatever send effect this message carries, routing to the bubble
+  /// animation or the full-screen animation as appropriate.  Does nothing for a
+  /// message without an effect, or with one this client cannot render (echo).
+  ///
+  /// [part] targets a specific part's bubble — pass it when replaying from a
+  /// tapped part.  It defaults to the last part, which is where the effect label
+  /// sits for the common attachment-then-text message.  Screen effects ignore it.
+  void triggerEffect({int? part}) {
+    final effect = effectOf(message);
+    if (effect.isScreen) {
+      playScreenEffect.value++;
+    } else if (effect.isBubble) {
+      triggerBubbleEffect(part ?? parts.lastOrNull?.part ?? 0);
+    }
+  }
+
+  /// Marks this message's send effect as having been played once.
   /// Persists the flag to the database so it survives app restarts.
-  /// Only called after an auto-triggered animation completes — manual
-  /// replays do not call this.
+  /// Called when an auto-played bubble effect finishes, and when a screen effect starts, auto-played or replayed.
   void markEffectPlayed() {
     if (hasEffectPlayed.value) return;
     hasEffectPlayed.value = true;
@@ -494,7 +520,7 @@ class MessageState extends StatefulController {
       error.value = value;
       message.error = value;
       // Auto-update hasError flag
-      hasError.value = value > 0;
+      hasError.value = isMessageFailure(value, isFromMe: message.isFromMe);
       // A temp GUID with a non-zero error is no longer "sending"
       isSending.value = (guid.value?.startsWith('temp') ?? false) && value == 0;
     }
@@ -573,7 +599,7 @@ class MessageState extends StatefulController {
   /// The server's copy of a sent sticker has a new attachment guid and no measured size until its file downloads, so
   /// it takes the sent one's, or [StickerSpace] would resize the bubble in between
   void _carryStickerSize(Message from, Message to) {
-    if (from.associatedMessageType != "sticker") return;
+    if (from.associatedMessageType != ReactionTypes.PLACED_STICKER) return;
     final size = stickerSizes[from.dbAttachments.firstOrNull?.guid];
     final guid = to.dbAttachments.firstOrNull?.guid;
     if (size != null && guid != null && !stickerSizes.containsKey(guid)) stickerSizes[guid] = size;

@@ -123,7 +123,7 @@ Routing by `MessageEventType`:
 
 7. **Drive UI reactivity — gated on `!isIsolate`:**
    - Calls `_dispatchUpdatedMessage()` → `MessagesSvc(chat.guid).updateMessage(message, oldGuid: tempGuid)` + `EventDispatcherSvc.emit('updated-message', ...)`. If the open view wasn't showing the message, it calls `addMissedMessage(message)`, which adds it unless it's deleted or older than everything loaded. On Android another engine can save a message first (a push is saved by the main or worker engine, never a bubble's), so this engine's socket copy arrives as an update. On resume, Android also calls `addMissedFromDb()` for the active chat, which adds everything saved since the newest message showing, in one query in `GlobalIsolate` (`ChatInterface.getMessagesAsync(since:)`). This covers what a bubble missed while it was collapsed.
-   - Calls `ChatsSvc.updateChat(c, override: true)` unconditionally to refresh chat-list ordering.
+   - Calls `ChatsSvc.updateChat(c, override: true)` to refresh chat-list ordering, or `ChatsSvc.addChat(c, immediate: true)` when this engine has no `ChatState` for the chat. That happens when another engine (a bubble, or the DartWorker handling a push) saved the message and its new chat first, so this engine's copy arrives here as an update.
    - Only calls `ChatsSvc.updateChatLatestMessage(c.guid, m)` if this chat's current `ChatState.latestMessage` already points at the same message GUID — i.e. it re-syncs the latest-message pointer rather than blindly overwriting it.
 
 **`_dispatchNewMessage(chat, message, {tempGuid})` — three-way branch:**
@@ -203,6 +203,8 @@ When a `ChatState` does exist:
 
 **`MessagesSvc(chatGuid).addNewMessage(Message message)`** is the counterpart used for genuinely new messages (see Step 4's `_dispatchNewMessage` three-way branch) — it's a no-op if the GUID is already known to the struct. It funnels into `_handleNewMessage()`, which updates the struct and `MessageState` map and then calls `newFunc` — the callback `MessagesView` registered as `handleNewMessage` (see Step 8b).
 
+**Polls.** `addNewMessage`, `updateMessage` and `removeMessage` also pass each message to `updatePollStateFor`, which applies a poll's states and votes to its `PollState` if the poll is shown in this chat (reading the payload once, there). Votes on any of a poll's states, and a payload a push copy left out, reach the poll this way; nothing watches the database.
+
 **Key file:** `lib/services/ui/message/messages_service.dart`
 
 ---
@@ -221,15 +223,17 @@ The send animation flies a bubble from the text field to the bottom of the messa
 
 **Bypasses the gate:**
 
-- **Messages this device is sending** (`Message.isSending` — outgoing with a `temp-` GUID). The animation lands *on* the real bubble, so it must already be in the list when the flight ends, and a second send fired mid-animation must never be deferred. Insertion is order-independent — `_applyNewMessage` re-sorts `_messages` and derives `insertIndex` from the sorted position — so a bypassing insert and a deferred one produce the same final list regardless of arrival order.
-- **`handleUpdatedMessage`** — changes a list entry in place without changing list structure, and deferring it would delay the tempGuid → realGuid swap that ends the sending state.
+- **Messages this device is sending** (`Message.isSending` — outgoing with a `temp-` GUID). The animation lands *on* the real bubble, so it must already be in the list when the flight ends, and a second send fired mid-animation must never be deferred. Insertion is order-independent — `_applyNewMessage` merges the message in at its sorted position and the list diff derives `insertIndex` — so a bypassing insert and a deferred one produce the same final list regardless of arrival order.
+- **`handleUpdatedMessage`** — swaps the row's message object (and, on a tempGuid → realGuid swap, its row key) in place without changing list structure or rebuilding anything, and deferring it would delay the swap that ends the sending state.
 - **`handleDeletedMessage`** — deliberately ungated. `retryFailedMessage` calls `removeFunc` immediately followed by `newFunc` on the same message, which by then carries a temp GUID and bypasses; deferring only the removal would invert that pair and drop the retried message from the list.
 
-Also gated: the `typing-indicator` socket event in `action_handler.dart`, since that row sits between the list and the text field and feeds the same offset calculation.
+Also gated: the `typing-indicator` socket event in `action_handler.dart`, and the "Attach recent photo" quick action chip (`quickActions['attach-recent']`) added/removed in `messages_view.dart`, since both live in rows that sit between the list and the text field and feed the same offset calculation.
 
 **Frozen target (the other half of the fix).** The gate stops new events from starting a layout transition mid-flight, but it can't rewind one that was already running when the user hit send — `TypingIndicator` takes ~480ms to settle on hide (280ms paint-only `ScaleTransition`, *then* a 200ms `AnimatedSize` height collapse), so an event landing shortly before the send is still moving the row during the flight. `SendAnimation` therefore snapshots the whole offset into `_frozenBottomOffset` when the animation starts and clears it on teardown, so `AnimatedPositioned` animates toward a constant. This generalizes what `_textFieldSize` already did for the composer. Relatedly, `_typingIndicatorOffset` resolves a hidden indicator from `showTypingIndicator` rather than the RenderBox — measuring during the settle tail returns the stale pre-collapse height and would freeze the target ~55px too high.
 
-**Key files:** `lib/services/ui/chat/message_list_gate.dart`, `lib/app/layouts/conversation_view/pages/messages_view.dart`, `lib/app/layouts/conversation_view/widgets/message/send_animation.dart`
+**Applying the change.** Whatever the event, `MessagesView` works out the rows it wants and hands them to `_setRows`, which diffs them against the current rows by GUID (`pages/handlers/message_list_diff.dart`, like ChatKit's `ChatItemDiff`) and makes only the resulting `insertItem` / `removeItem` calls. Live inserts animate, bulk loads (pagination, search) apply instantly, deletes close the row's gap. Rows that stay get no edit; their content updates reach them through `MessageState`.
+
+**Key files:** `lib/services/ui/chat/message_list_gate.dart`, `lib/app/layouts/conversation_view/pages/messages_view.dart`, `lib/app/layouts/conversation_view/pages/handlers/message_list_diff.dart`, `lib/app/layouts/conversation_view/widgets/message/send_animation.dart`
 
 ---
 

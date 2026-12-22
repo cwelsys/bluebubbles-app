@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:bluebubbles/helpers/helpers.dart';
 import 'package:bluebubbles/database/models.dart';
+import 'package:bluebubbles/models/models.dart' show PollOption, PollPayload;
 import 'package:bluebubbles/services/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -87,16 +88,42 @@ extension ClientMessageErrorExtension on ClientMessageError {
   }
 }
 
-/// Returns a user-facing error message for an incoming server error code.
-/// Add specific mappings in the switch statement as needed.
-/// Defaults to "iMessage Error" for any unrecognized server code.
-String serverErrorMessage(int code) {
+/// The iMessage error code Messages on macOS writes on a sent message whose attachment it couldn't upload. Seen for a
+/// file Messages on the Mac itself called too large (119.5 MB), and reported elsewhere for files Messages couldn't
+/// read, so it means the upload failed, with size the likely cause. Apple doesn't document the code.
+const int attachmentUploadFailedError = 34;
+
+/// A user-facing explanation for an iMessage error code we know the meaning of, or null for the rest. Apple doesn't
+/// document these codes: each meaning here comes from Mac logs and tests.
+String? knownServerErrorMessage(int code) {
   switch (code) {
-    // Add specific server error code → message mappings here, e.g.:
-    // case 22: return "The recipient is not registered with iMessage.";
+    case attachmentUploadFailedError:
+      return "Your Mac couldn't upload the attachment to iMessage. The file may be too large to send over iMessage.";
     default:
-      return "iMessage Error";
+      return null;
   }
+}
+
+/// Returns a user-facing error message for an incoming server error code: [knownServerErrorMessage] when there is
+/// one, "iMessage Error" otherwise.
+String serverErrorMessage(int code) => knownServerErrorMessage(code) ?? "iMessage Error";
+
+/// The iMessage error code Messages on macOS writes on an incoming message whose attachments didn't download
+/// automatically when it arrived. It stays on the row after they download, and it's specific to that Mac (another
+/// Mac on the same account can record 0 for the same message), so it doesn't mean the message failed. Apple
+/// doesn't document the code: the meaning comes from observed rows.
+const int incomingAttachmentsNotDownloadedError = 35;
+
+/// Whether [error] means the message failed, which drives the error icon, the error dialog, and turning off
+/// reactions, reply and attachment downloads. Every non-zero code counts, except
+/// [incomingAttachmentsNotDownloadedError] on an incoming message. Only that combination has been seen on a
+/// message that arrived fine, so other codes on incoming messages still count as failures.
+bool isMessageFailure(int error, {required bool? isFromMe}) =>
+    error > 0 && !(isFromMe != true && error == incomingAttachmentsNotDownloadedError);
+
+extension MessageFailureExtension on Message {
+  /// See [isMessageFailure]. Use this instead of reading `error > 0` for anything the user sees.
+  bool get isFailed => isMessageFailure(error, isFromMe: isFromMe);
 }
 
 extension EffectHelper on MessageEffect {
@@ -105,6 +132,14 @@ extension EffectHelper on MessageEffect {
       this == MessageEffect.loud ||
       this == MessageEffect.gentle ||
       this == MessageEffect.invisibleInk;
+
+  /// Effects that animate over the whole conversation rather than the bubble.
+  ///
+  /// [MessageEffect.echo] is deliberately excluded even though it is one of
+  /// Apple's screen effects: it has no renderer here, and handing it to
+  /// `ScreenEffectsWidget` would leave that widget holding a selection it never
+  /// clears — blocking every effect that comes after it.
+  bool get isScreen => this != MessageEffect.none && this != MessageEffect.echo && !isBubble;
 }
 
 /// Used when playing iMessage effects
@@ -205,6 +240,14 @@ extension ChatListHelpers on RxList<Chat> {
           .toList()
           .obs;
     }
+  }
+}
+
+/// An [RxList] emits on every assignment, even of an equal list, so clearing a list with `value = []` on each keystroke
+/// rebuilds its listeners each time. This only assigns when the items change.
+extension RxListSetIfChanged<T> on RxList<T> {
+  void setIfChanged(List<T> items) {
+    if (!listEquals(this, items)) value = items;
   }
 }
 
@@ -407,9 +450,32 @@ extension MessageNotificationExtension on Message {
     return keepPlaceholders ? text.trim() : withoutInlineAttachments(text);
   }
 
-  /// A game by its title, like "Anagrams", rather than "GamePigeon"; any other app by its name
-  String get _interactivePreviewText =>
-      (AppSessionTypes.isGame(this) ? payloadData?.appData?.firstOrNull?.ldText : null) ?? interactiveText;
+  /// A game by its title, like "Anagrams", rather than "GamePigeon"; a poll by its choices; any other app by its name
+  String get _interactivePreviewText {
+    if (AppSessionTypes.isPoll(this)) {
+      final options = PollPayload.optionsOf(this)?.map((o) => o.text.withoutInvisibleFormatting.trim()).toList();
+      return isNullOrEmpty(options) ? "Poll" : "Poll: ${options!.join(", ").shorten(80)}";
+    }
+    return (AppSessionTypes.isGame(this) ? payloadData?.appData?.firstOrNull?.ldText : null) ?? interactiveText;
+  }
+
+  /// A vote reads like a tapback: who voted, for which choices of the poll state it names.
+  String _pollVoteText({required bool hideContactInfo}) {
+    final voter = isFromMe!
+        ? "You"
+        : (hideContactInfo ? "Someone" : (handleRelation.target?.reactionDisplayName ?? "Someone"));
+    final selection = PollPayload.selectionOf(this);
+    if (selection == null) return "$voter voted in a poll";
+    if (selection.isEmpty) return "$voter removed ${isFromMe! ? "your" : "their"} vote in a poll";
+    final state = associatedMessageGuid == null ? null : Message.findOne(guid: associatedMessageGuid);
+    final options = state == null ? null : PollPayload.optionsOf(state);
+    final chosen = [
+      for (final o in options ?? const <PollOption>[])
+        if (selection.contains(o.id)) "“${o.text.withoutInvisibleFormatting.trim().shorten(40)}”",
+    ];
+    if (chosen.isEmpty) return "$voter voted in a poll";
+    return "$voter voted for ${chosen.join(", ")}";
+  }
 
   /// [keepInlineAttachments] keeps a U+FFFC where each Genmoji goes, for a preview that draws them.
   String getNotificationText({
@@ -430,6 +496,8 @@ extension MessageNotificationExtension on Message {
               ? "You: "
               : (hideContactInfo ? "Someone: " : "${handleRelation.target?.displayName ?? "Someone"}: ");
 
+      // A vote is an app message too, but reads like a reaction
+      if (AppSessionTypes.isPollVote(this)) return _pollVoteText(hideContactInfo: hideContactInfo);
       if (isInteractive) {
         return "$sender$_interactivePreviewText";
       }

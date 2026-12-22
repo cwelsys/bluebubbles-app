@@ -41,6 +41,7 @@ const balloonBundleIdMap = {
   'com.apple.messages.MSMessageExtensionBalloonPlugin': {
     'com.nearfuturespecialists.imessagepoll.MessagesExtension': 'iMessage Poll',
     'be.nieldeckx.poll.extension': 'iMessage Poll',
+    'com.apple.messages.Polls': 'Poll',
     'com.gamerdelights.gamepigeon.ext': 'GamePigeon',
     'com.google.ios.youtube.MessagesExtension': 'YouTube',
     'com.shazam.Shazam.imessageextension': 'Shazam',
@@ -62,6 +63,8 @@ final balloonBundleIdIconMap = {
         SettingsSvc.settings.skin.value == Skins.iOS ? CupertinoIcons.doc_chart : Icons.ballot_outlined,
     'be.nieldeckx.poll.extension':
         SettingsSvc.settings.skin.value == Skins.iOS ? CupertinoIcons.doc_chart : Icons.ballot_outlined,
+    'com.apple.messages.Polls':
+        SettingsSvc.settings.skin.value == Skins.iOS ? CupertinoIcons.chart_bar_alt_fill : Icons.poll_outlined,
     'com.gamerdelights.gamepigeon.ext':
         SettingsSvc.settings.skin.value == Skins.iOS ? CupertinoIcons.game_controller : Icons.sports_esports_outlined,
     'com.google.ios.youtube.MessagesExtension':
@@ -158,6 +161,65 @@ enum SwipeDirection {
 
 enum BBTitleBarStyle { native, custom, hidden }
 
+/// The GitHub release track Android updates from, when the app wasn't installed from the Play Store.
+enum AppUpdateChannel { stable, beta }
+
+extension AppUpdateChannelInfo on AppUpdateChannel {
+  // v2.0.0+86-b.9, v1.13.2+66-desktop-beta.1
+  static final _betaTag = RegExp(r'-b(eta)?\b', caseSensitive: false);
+
+  String get label => switch (this) {
+        AppUpdateChannel.stable => "Stable",
+        AppUpdateChannel.beta => "Beta",
+      };
+
+  bool matches(String tag, {required bool isPrerelease}) => switch (this) {
+        AppUpdateChannel.stable => !isPrerelease && !_betaTag.hasMatch(tag),
+        AppUpdateChannel.beta => _betaTag.hasMatch(tag),
+      };
+}
+
+/// How often the app should automatically check GitHub for a new release.
+enum AppUpdateCheckInterval {
+  every6Hours,
+  every12Hours,
+  daily,
+  every3Days,
+  weekly,
+}
+
+extension AppUpdateCheckIntervalDuration on AppUpdateCheckInterval {
+  Duration get duration {
+    switch (this) {
+      case AppUpdateCheckInterval.every6Hours:
+        return const Duration(hours: 6);
+      case AppUpdateCheckInterval.every12Hours:
+        return const Duration(hours: 12);
+      case AppUpdateCheckInterval.daily:
+        return const Duration(days: 1);
+      case AppUpdateCheckInterval.every3Days:
+        return const Duration(days: 3);
+      case AppUpdateCheckInterval.weekly:
+        return const Duration(days: 7);
+    }
+  }
+
+  String get label {
+    switch (this) {
+      case AppUpdateCheckInterval.every6Hours:
+        return "Every 6 Hours";
+      case AppUpdateCheckInterval.every12Hours:
+        return "Every 12 Hours";
+      case AppUpdateCheckInterval.daily:
+        return "Daily";
+      case AppUpdateCheckInterval.every3Days:
+        return "Every 3 Days";
+      case AppUpdateCheckInterval.weekly:
+        return "Weekly";
+    }
+  }
+}
+
 /// When the app may contact a linked website to build a preview card.
 ///
 /// Fetching a preview for somebody else's link discloses the user's IP address
@@ -219,8 +281,6 @@ enum MessageStatusIndicator { READ, DELIVERED, SENT, NONE }
 enum LoadMessageResult { RETRIEVED_MESSAGES, FAILED_TO_RETRIEVE, RETRIEVED_LAST_PAGE }
 
 enum SearchMethod { local, network }
-
-enum LineType { meToMe, otherToMe, meToOther, otherToOther }
 
 enum PlayerStatus { NONE, STOPPED, PAUSED, PLAYING, ENDED }
 

@@ -4,7 +4,8 @@ import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/text/r
 import 'package:bluebubbles/helpers/helpers.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/services.dart';
-import 'package:collection/collection.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/shared/bubble_fill.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/shared/transcript_metrics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
@@ -31,9 +32,7 @@ class _TextBubbleState extends State<TextBubble> with SingleTickerProviderStateM
 
   MessagePart get part => widget.message;
   Message get message => controller.message;
-  String get effectStr =>
-      effectMap.entries.firstWhereOrNull((e) => e.value == message.expressiveSendStyleId)?.key ?? "unknown";
-  MessageEffect get effect => stringToMessageEffect[effectStr] ?? MessageEffect.none;
+  MessageEffect get effect => effectOf(message);
 
   late MovieTween tween;
   final rxAnim = Rx<Control>(Control.stop);
@@ -43,7 +42,9 @@ class _TextBubbleState extends State<TextBubble> with SingleTickerProviderStateM
   bool _visibilityCheckScheduled = false;
   bool _wasRunVisible = false;
 
-  bool get _hasRunEffects => !part.shouldRedact && !widget.subjectOnly &&
+  // Inline Genmoji make RenderRunTextEffects paint the text statically, so animating would repaint every frame for
+  // nothing
+  bool get _hasRunEffects => !part.shouldRedact && !widget.subjectOnly && !part.hasInlineAttachments &&
       part.runs.any((run) => RunTextEffects.supports(run.attributes?.textEffect));
 
   void _playRunEffects() {
@@ -156,116 +157,56 @@ class _TextBubbleState extends State<TextBubble> with SingleTickerProviderStateM
     super.dispose();
   }
 
-  List<Color> getBubbleColors(bool selected) {
-    if (selected && !iOS) {
-      return [context.theme.colorScheme.tertiaryContainer, context.theme.colorScheme.tertiaryContainer];
-    }
-    final receivedColor = (context.theme.extensions[BubbleColors] as BubbleColors?)?.receivedBubbleColor ??
-        context.theme.colorScheme.surfaceContainerHighest;
-    List<Color> bubbleColors = [receivedColor, receivedColor];
-    if (SettingsSvc.settings.colorfulBubbles.value && !message.isFromMe!) {
-      // Read from HandleState reactively (called inside Obx so registers dependency).
-      final colorStr = controller.sender?.color.value;
-      final address = controller.sender?.handle.address;
-      if (colorStr == null) {
-        bubbleColors = toColorGradient(address);
-      } else {
-        bubbleColors = [
-          HexColor(colorStr),
-          HexColor(colorStr).lightenAmount(0.075),
-        ];
-      }
-    }
-    return bubbleColors;
-  }
-
   @override
   Widget build(BuildContext context) {
     return Obx(() {
       // Observe selection state and temp message state
       final selected = !iOS && (controller.cvController?.selected.any((m) => m.guid == message.guid) ?? false);
       // Use MessageState observables for proper reactivity
-      final isTempMessage = controller.isSending.value;
       final isFromMe = controller.isFromMe.value;
+      // Reads isFromMe, isSending, the sender's colour and the colorful-bubbles setting
+      final fill = BubbleFill.forPart(context, controller, selected: selected);
+      final spans =
+          messageSpansFor(context, part, message, colorOverride: fill.foreground, hideBodyText: widget.subjectOnly);
 
       return Container(
         constraints: BoxConstraints(
           maxWidth: message.isBigEmoji
               ? NavigationSvc.width(context)
-              : NavigationSvc.width(context) * MessageState.maxBubbleSizeFactor - 40,
+              : TranscriptMetrics.current.maxBubbleWidth(context) - 40,
           minHeight: 36,
         ),
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 15).add(EdgeInsets.only(
             left: isFromMe || message.isBigEmoji ? 0 : 10, right: isFromMe && !message.isBigEmoji ? 10 : 0)),
-        color: isFromMe && !message.isBigEmoji
-            ? (selected
-                ? context.theme.colorScheme.tertiaryContainer
-                : context.theme.colorScheme
-                    .bubble(context, message.chat.target?.isIMessage ?? true)
-                    .darkenAmount(isTempMessage ? 0.2 : 0))
-            : null,
-        decoration: isFromMe || message.isBigEmoji
-            ? null
-            : BoxDecoration(
-                gradient: LinearGradient(
-                  begin: AlignmentDirectional.bottomCenter,
-                  end: AlignmentDirectional.topCenter,
-                  colors: getBubbleColors(selected),
-                ),
-              ),
+        decoration: fill.decoration,
         // alignment: Alignment.center,
-        child: FutureBuilder<List<InlineSpan>>(
-            future: buildEnrichedMessageSpans(
-              context,
-              part,
-              message,
-              colorOverride: selected
-                  ? context.theme.colorScheme.onTertiaryContainer
-                  : SettingsSvc.settings.colorfulBubbles.value && !isFromMe
-                      ? getBubbleColors(selected).first.oppositeLightenOrDarken(90)
-                      : null,
-              hideBodyText: widget.subjectOnly,
-            ),
-            initialData: buildMessageSpans(
-              context,
-              part,
-              message,
-              colorOverride: selected
-                  ? context.theme.colorScheme.onTertiaryContainer
-                  : SettingsSvc.settings.colorfulBubbles.value && !isFromMe
-                      ? getBubbleColors(selected).first.oppositeLightenOrDarken(90)
-                      : null,
-              hideBodyText: widget.subjectOnly,
-            ),
-            builder: (context, snapshot) {
-              if (snapshot.data != null) {
-                if (effect == MessageEffect.gentle) {
-                  return Obx(() => CustomAnimationBuilder<Movie>(
-                        control: rxAnim.value,
-                        tween: tween,
-                        duration: const Duration(milliseconds: 1800),
-                        animationStatusListener: (status) {
-                          if (status == AnimationStatus.completed) {
-                            rxAnim.value = Control.stop;
-                          }
-                        },
-                        builder: (context, anim, child) {
-                          final value1 = anim.get("size");
-                          return Transform.scale(scale: value1, alignment: Alignment.center, child: child);
-                        },
-                        child: _richText(snapshot.data!),
-                      ));
-                }
-                return Center(
-                  widthFactor: 1,
-                  child: Padding(
-                      padding:
-                          message.fullText.length == 1 ? const EdgeInsets.only(left: 3, right: 3) : EdgeInsets.zero,
-                      child: _richText(snapshot.data!)),
-                );
-              }
-              return const SizedBox.shrink();
-            }),
+        // Its own Obx, so the enriched spans arriving rebuilds only the text
+        child: Obx(() {
+          final current = spans.value;
+          if (effect == MessageEffect.gentle) {
+            return Obx(() => CustomAnimationBuilder<Movie>(
+                  control: rxAnim.value,
+                  tween: tween,
+                  duration: const Duration(milliseconds: 1800),
+                  animationStatusListener: (status) {
+                    if (status == AnimationStatus.completed) {
+                      rxAnim.value = Control.stop;
+                    }
+                  },
+                  builder: (context, anim, child) {
+                    final value1 = anim.get("size");
+                    return Transform.scale(scale: value1, alignment: Alignment.center, child: child);
+                  },
+                  child: _richText(current),
+                ));
+          }
+          return Center(
+            widthFactor: 1,
+            child: Padding(
+                padding: message.fullText.length == 1 ? const EdgeInsets.only(left: 3, right: 3) : EdgeInsets.zero,
+                child: _richText(current)),
+          );
+        }),
       );
     });
   }
