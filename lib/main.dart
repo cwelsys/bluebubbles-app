@@ -774,10 +774,7 @@ List<LinuxTrayMenuItem> _linuxTrayMenu({bool windowHidden = false}) {
     const LinuxTrayMenuItem.separator(),
     LinuxTrayMenuItem(
       label: 'Close App',
-      onClicked: () async {
-        await windowManager.setPreventClose(false);
-        await windowManager.close();
-      },
+      onClicked: () => exit(0),
     ),
   ];
 }
