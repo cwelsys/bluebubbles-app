@@ -13,7 +13,6 @@ import 'package:bluebubbles/helpers/backend/startup_tasks.dart';
 import 'package:bluebubbles/helpers/helpers.dart';
 import 'package:bluebubbles/services/network/http_overrides.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
-import 'package:bluebubbles/utils/linux_tray.dart';
 import 'package:bluebubbles/utils/media_kit_hot_restart_fix.dart'
     if (dart.library.html) 'package:bluebubbles/utils/media_kit_hot_restart_fix_web.dart';
 import 'package:bluebubbles/utils/linux_launcher_badge.dart'
@@ -41,7 +40,6 @@ import 'package:get_it/get_it.dart';
 import 'package:google_mlkit_entity_extraction/google_mlkit_entity_extraction.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:secure_application/secure_application.dart';
@@ -611,7 +609,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }
 
         /* ----- SYSTEM TRAY INITIALIZATION ----- */
-        await initSystemTray();
+        initSystemTray();
       }
 
       if (!SettingsSvc.settings.finishedSetup.value) {
@@ -631,7 +629,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     // Clean up observer when app is fully closed
     WidgetsBinding.instance.removeObserver(this);
     windowManager.removeListener(DesktopWindowListener.instance);
-    if (Platform.isLinux) LinuxTray.dispose();
     super.dispose();
   }
 
@@ -703,26 +700,7 @@ final List<Object> _trayHandles = [];
 MenuItem? _trayToggleItem;
 bool _trayWindowHidden = false;
 
-Future<void> initSystemTray() async {
-  if (Platform.isLinux) {
-    String path;
-    if (isFlatpak) {
-      path = 'app.bluebubbles.BlueBubbles';
-    } else if (isSnap) {
-      path = p.joinAll([p.dirname(Platform.resolvedExecutable), 'data/flutter_assets/assets/icon', 'icon.png']);
-    } else {
-      // SNI resolves a theme icon name or an absolute path, never a relative asset path.
-      path = 'bluebubbles';
-    }
-    await LinuxTray.init(
-      iconName: path,
-      title: 'BlueBubbles',
-      onActivate: showAndFocusWindow,
-      menu: _linuxTrayMenu(windowHidden: !appWindow.isVisible),
-    );
-    return;
-  }
-
+void initSystemTray() {
   // Each call creates another icon, so a second one (Home's state rebuilt) would show two. Set only on success, so a
   // failed attempt can be retried.
   if (_trayToggleItem != null) return;
@@ -736,6 +714,7 @@ Future<void> initSystemTray() async {
     return;
   }
 
+  // The icon reaches the panel as pixel data, so a path inside the flatpak or snap sandbox works.
   trayIcon.icon = ImageAsset.fromAsset(Platform.isWindows ? 'assets/icon/icon.ico' : 'assets/icon/icon.png');
   trayIcon.setTooltip("BlueBubbles");
   trayIcon.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
@@ -753,6 +732,9 @@ Future<void> initSystemTray() async {
   });
   closeItem.addListener((event) async {
     if (event is! MenuItemClickedEvent) return;
+    // windowManager.close() doesn't fire onWindowClose for a hidden GTK window on Wayland, so exit directly
+    // (see onWindowClose for why this isn't the runner's app.quit).
+    if (Platform.isLinux) exit(0);
     await windowManager.setPreventClose(false);
     await windowManager.close();
   });
@@ -769,25 +751,7 @@ Future<void> initSystemTray() async {
   updateSystemTrayToggle(windowHidden: !appWindow.isVisible);
 }
 
-List<LinuxTrayMenuItem> _linuxTrayMenu({bool windowHidden = false}) {
-  return [
-    LinuxTrayMenuItem(
-      label: windowHidden ? 'Show App' : 'Hide App',
-      onClicked: windowHidden ? showAndFocusWindow : windowManager.hide,
-    ),
-    const LinuxTrayMenuItem.separator(),
-    LinuxTrayMenuItem(
-      label: 'Close App',
-      onClicked: () => exit(0),
-    ),
-  ];
-}
-
 void updateSystemTrayToggle({required bool windowHidden}) {
-  if (Platform.isLinux) {
-    unawaited(LinuxTray.setMenu(_linuxTrayMenu(windowHidden: windowHidden)));
-    return;
-  }
   _trayWindowHidden = windowHidden;
   _trayToggleItem?.label = windowHidden ? 'Show App' : 'Hide App';
 }

@@ -177,11 +177,7 @@ dependencies:
   store_checker: ^1.8.0
   synchronized: ^3.3.0+3
   supercharged: ^2.1.1
-  tray_manager: ^0.8.0 # linux tray goes through xdg_status_notifier_item instead, see lib/utils/linux_tray.dart
-  xdg_status_notifier_item: # linux tray that re-registers when the tray host restarts, which tray_manager can't do
-    git:
-      url: https://github.com/cwelsys/xdg_status_notifier_item.dart.git
-      ref: main
+  tray_manager: ^0.9.0
   unicode_emojis: ^0.5.1
   universal_html: ^2.2.4 # cross-platform dart:html implementation
   universal_io: ^2.2.2 # cross-platform dart:io implementation
@@ -215,6 +211,11 @@ dependency_overrides:
       ref: 5757d869dd41ef037e48bc94ce69396255ff319c
       path: bitsdojo_window_windows
   clock: ^1.1.2 # encrypter_plus
+  cnativeapi: # Linux: tray icon in the Flatpak, and its menu in the snap
+    git:
+      url: https://github.com/jjoelj/nativeapi.git
+      ref: 3504f37b8c79497018f6e7ba02d28e4324e2495c
+      path: bindings/dart/cnativeapi
   connectivity_plus: # Windows: runs connectivity queries on a worker thread, not the thread that handles keyboard input
     git:
       url: https://github.com/BlueBubblesApp/plus_plugins.git
