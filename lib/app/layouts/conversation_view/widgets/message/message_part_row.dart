@@ -1,5 +1,6 @@
 import 'package:bluebubbles/app/state/message_state.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/shared/scheduled_bubble_outline.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/attachment/collections/collection_download_button.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/attachment/sticker_drop_target.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/chat_event/chat_event.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/message_holder.dart';
@@ -19,6 +20,8 @@ import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/misc/s
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/misc/slide_to_reply.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/misc/swipe_to_reply_wrapper.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/misc/tail_clipper.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/popup/message_action_rules.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/popup/message_hover_bar.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/popup/message_popup_holder.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/reply/thread_line_sliver.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/reply/thread_lines.dart';
@@ -92,13 +95,7 @@ class _MessagePartRowState extends State<MessagePartRow> with AutomaticKeepAlive
 
   Message? get newerMessage => controller.newMessage;
 
-  Message? get replyTo => message.threadOriginatorGuid == null
-      ? null
-      : SettingsSvc.settings.repliesToPrevious.value
-          ? (service.struct
-                  .getPreviousReply(message.threadOriginatorGuid!, message.normalizedThreadPart, message) ??
-              service.struct.getThreadOriginator(message.threadOriginatorGuid!))
-          : service.struct.getThreadOriginator(message.threadOriginatorGuid!);
+  Message? get replyTo => service.quotedBy(message);
 
   Chat get chat => widget.cvController.chat;
 
@@ -110,14 +107,7 @@ class _MessagePartRowState extends State<MessagePartRow> with AutomaticKeepAlive
           (olderMessage?.isGroupEvent ?? false) ||
           (olderMessage == null || !message.dateCreated!.isWithin(olderMessage!.dateCreated!, minutes: 30)));
 
-  bool get canSwipeToReply =>
-      SettingsSvc.settings.enablePrivateAPI.value &&
-      SettingsSvc.serverDetails.isMinBigSur &&
-      chat.isIMessage &&
-      !widget.isReplyThread &&
-      !controller.isSending.value &&
-      !controller.hasError.value &&
-      controller.scheduleType.value != Message.sendLaterType;
+  bool get canSwipeToReply => controller.canReply(chat) && !widget.isReplyThread;
 
   bool get showAvatar => chat.isGroup;
 
@@ -130,7 +120,7 @@ class _MessagePartRowState extends State<MessagePartRow> with AutomaticKeepAlive
   final RxDouble replyOffset = 0.0.obs;
 
   /// Locates this part's bubble for its popup, effects and properties.
-  final GlobalKey partKey = GlobalKey();
+  final GlobalKey<MessagePopupHolderState> partKey = GlobalKey();
 
   Worker? _partsWorker;
   Worker? _typeWorker;
@@ -377,6 +367,14 @@ class _MessagePartRowState extends State<MessagePartRow> with AutomaticKeepAlive
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                // First, as a received message's row is reversed
+                                if (_hasSaveButton(e))
+                                  Obx(() => controller.shouldHideAttachments.value
+                                      ? const SizedBox.shrink()
+                                      : Padding(
+                                          padding: const EdgeInsets.only(left: CollectionDownloadButton.gap),
+                                          child: CollectionDownloadButton(attachments: e.attachments),
+                                        )),
                                 // show group event
                                 if (message.isGroupEvent || e.isUnsent) ChatEvent(part: e),
                                 if (samsung) SamsungTimestampObserver(part: e, cvController: widget.cvController),
@@ -452,6 +450,31 @@ class _MessagePartRowState extends State<MessagePartRow> with AutomaticKeepAlive
     );
   }
 
+  /// Whether [e] is a single received photo or video; collections place their own button.
+  bool _hasSaveButton(MessagePart e) =>
+      !kIsDesktop &&
+      CollectionDownloadButton.isSupported &&
+      !message.isFromMe! &&
+      !message.isGroupEvent &&
+      !message.hasApplePayloadData &&
+      !message.isLegacyUrlPreview &&
+      !message.isInteractive &&
+      !e.isUnsent &&
+      e.isMediaOnlyPart &&
+      e.attachments.length == 1;
+
+  Widget _withHoverBar(MessagePart e, Widget bubble) {
+    // A collection's items each have their own popup and tapbacks, so there's no one part for the bar to act on
+    if (!kIsDesktop || widget.isReplyThread || e.isMediaCollection) return bubble;
+    return MessageHoverBar(
+      messageState: controller,
+      part: e,
+      cvController: widget.cvController,
+      popupKey: partKey,
+      child: bubble,
+    );
+  }
+
   /// The bubble itself, with its subject, stickers, sticker drop target and tapbacks.
   Widget _content(MessagePart e, BubbleStyle bubbleStyle, bool isFromMe, BoxConstraints constraints) {
     return Column(
@@ -495,57 +518,60 @@ class _MessagePartRowState extends State<MessagePartRow> with AutomaticKeepAlive
                 clipBehavior: Clip.none,
                 children: [
                   // actual message content
-                  BubbleEffects(
-                    part: e.part,
-                    globalKey: partKey,
-                    style: bubbleStyle,
-                    messageState: controller,
-                    child: MessagePopupHolder(
-                      key: partKey,
-                      controller: controller,
-                      cvController: widget.cvController,
-                      part: e,
-                      enableGestures: !e.isMediaCollection,
-                      child: SwipeToReplyWrapper(
-                        enabled: canSwipeToReply && !isEditing(e.part) && !e.isMediaCollection,
-                        partIndex: e.part,
-                        replyOffset: replyOffset,
+                  _withHoverBar(
+                    e,
+                    BubbleEffects(
+                      part: e.part,
+                      globalKey: partKey,
+                      style: bubbleStyle,
+                      messageState: controller,
+                      child: MessagePopupHolder(
+                        key: partKey,
+                        controller: controller,
                         cvController: widget.cvController,
-                        child: Builder(
-                          builder: (_) {
-                            final inner = Stack(
-                              alignment: Alignment.centerRight,
-                              children: [
-                                MessagePartContent(
-                                  messagePart: e,
-                                  cvController: widget.cvController,
-                                  canSwipeToReply: canSwipeToReply,
-                                ),
-                                if (message.isFromMe!)
-                                  Obx(() {
-                                    final editStuff = widget.cvController.editing.firstWhereOrNull(
-                                        (e2) => e2.message.guid == message.guid! && e2.part.part == e.part);
-                                    return AnimatedSize(
-                                        duration: const Duration(milliseconds: 250),
-                                        alignment: Alignment.centerRight,
-                                        curve: Curves.easeOutBack,
-                                        child: editStuff == null
-                                            ? const SizedBox.shrink()
-                                            : MessageEditField(
-                                                part: e.part,
-                                                editController: editStuff.controller,
-                                                cvController: widget.cvController,
-                                                onComplete: completeEdit,
-                                              ));
-                                  }),
-                              ],
-                            );
-                            if (e.isMediaCollection) return inner;
-                            return ClipPath(
-                              clipper: TailClipper(bubbleStyle),
-                              child: ScheduledBubbleOutline(style: bubbleStyle, child: inner),
-                            );
-                          },
+                        part: e,
+                        enableGestures: !e.isMediaCollection,
+                        child: SwipeToReplyWrapper(
+                          enabled: canSwipeToReply && !isEditing(e.part) && !e.isMediaCollection,
+                          partIndex: e.part,
+                          replyOffset: replyOffset,
+                          cvController: widget.cvController,
+                          child: Builder(
+                            builder: (_) {
+                              final inner = Stack(
+                                alignment: Alignment.centerRight,
+                                children: [
+                                  MessagePartContent(
+                                    messagePart: e,
+                                    cvController: widget.cvController,
+                                    canSwipeToReply: canSwipeToReply,
+                                  ),
+                                  if (message.isFromMe!)
+                                    Obx(() {
+                                      final editStuff = widget.cvController.editing.firstWhereOrNull(
+                                          (e2) => e2.message.guid == message.guid! && e2.part.part == e.part);
+                                      return AnimatedSize(
+                                          duration: const Duration(milliseconds: 250),
+                                          alignment: Alignment.centerRight,
+                                          curve: Curves.easeOutBack,
+                                          child: editStuff == null
+                                              ? const SizedBox.shrink()
+                                              : MessageEditField(
+                                                  part: e.part,
+                                                  editController: editStuff.controller,
+                                                  cvController: widget.cvController,
+                                                  onComplete: completeEdit,
+                                                ));
+                                    }),
+                                ],
+                              );
+                              if (e.isMediaCollection) return inner;
+                              return ClipPath(
+                                clipper: TailClipper(bubbleStyle),
+                                child: ScheduledBubbleOutline(style: bubbleStyle, child: inner),
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ),

@@ -70,6 +70,10 @@ class MessagesViewState extends State<MessagesView>
   /// Each row's key ([_rowKeyOf]), as of the last [_setRows]; what the diff compares.
   final List<String> _rowKeys = <String>[];
 
+  /// Each row's widget and what it was built from. Editing the list rebuilds every row it has shown, and one that gets
+  /// the same widget back is skipped. So anything a row reads that isn't reactive has to be one of its inputs.
+  final _builtRows = <String, ({List<Object?> inputs, Widget widget})>{};
+
   /// Each message's displayed part ids (empty: drawn whole), by message key, so [_setRows] only reads the parts of
   /// messages it hasn't seen. Dropped for a message when an update or a row says its parts changed.
   final Map<String, List<int>> _partIds = {};
@@ -116,6 +120,10 @@ class MessagesViewState extends State<MessagesView>
   /// How far the iOS timestamp drawer is pulled, in pixels; every row reads it through
   /// [ConversationViewController.timestampDrawer].
   late final AnimationController _timestampDrawer = AnimationController.unbounded(vsync: this);
+
+  /// Over the messages and under the header, for their `MessageHoverBar`s. Beside the list rather than around it, so
+  /// nothing else in it uses this overlay.
+  final hoverBarOverlay = GlobalKey<OverlayState>();
 
   /// The give rows have while the list scrolls (iOS skin); see [TranscriptDynamics].
   late final TranscriptDynamics _dynamics = TranscriptDynamics(vsync: this);
@@ -843,6 +851,7 @@ class MessagesViewState extends State<MessagesView>
     // A moved row comes back with a new key: its old element is still in the list until the next build
     for (final i in diff.removals) {
       _rowGlobalKeys.remove(oldKeys[i]);
+      _builtRows.remove(oldKeys[i]);
     }
 
     final list = _listKey.currentState;
@@ -999,6 +1008,8 @@ class MessagesViewState extends State<MessagesView>
 
   @override
   Widget build(BuildContext context) {
+    // For anything rows don't list as an input, such as the theme
+    _builtRows.clear();
     return DropTarget(
       // desktop_drop 0.7 releases Android's URI permission before Dart can read a drop, so nothing would attach.
       // Upstream 0.9 fixes it but needs cross_file 0.4, which the pickers and share_plus don't support yet.
@@ -1104,6 +1115,28 @@ class MessagesViewState extends State<MessagesView>
                                       final gapAbove = row.isTop
                                           ? TranscriptSpacing.above(message, olderMessage, threadLines: iOS)
                                           : 0.0;
+                                      final animating = animationOrchestrator.isMessageAnimating(message);
+                                      final quoted = messageService.quotedBy(message);
+                                      final inputs = [
+                                        index,
+                                        row.partId,
+                                        row.partIds,
+                                        row.isTop,
+                                        gapAbove,
+                                        message,
+                                        message.guid,
+                                        messageService.getMessageStateIfExists(message.guid!),
+                                        olderMessage,
+                                        newerMessage,
+                                        quoted,
+                                        // A quoted message is only shown while it has a state
+                                        quoted == null ? null : messageService.getMessageStateIfExists(quoted.guid!),
+                                        SettingsSvc.settings.skin.value,
+                                      ];
+                                      final built = _builtRows[row.key];
+                                      if (!animating && built != null && listEquals(built.inputs, inputs)) {
+                                        return built.widget;
+                                      }
                                       final messageWidget = RepaintBoundary(
                                         key: rowKey,
                                         child: AnimatedPadding(
@@ -1140,7 +1173,7 @@ class MessagesViewState extends State<MessagesView>
                                       );
 
                                       Widget item = messageWidget;
-                                      if (animationOrchestrator.isMessageAnimating(message)) {
+                                      if (animating) {
                                         // Sent from this device: size + slide + fade. Received or from other
                                         // devices: size + slide only
                                         item = animationOrchestrator.isSentAnimation(message)
@@ -1153,18 +1186,21 @@ class MessagesViewState extends State<MessagesView>
                                                 animation: animation,
                                               );
                                       }
-                                      if (!iOS || kIsDesktop || kIsWeb) return item;
-                                      return TranscriptDynamicsItem(
-                                        dynamics: _dynamics,
-                                        // A sender's run of bubbles moves together: a message's parts, and the
-                                        // messages up to where a tail ends the run
-                                        continuesAbove: !row.isTop ||
-                                            (olderMessage != null &&
-                                                !olderMessage.isGroupEvent &&
-                                                !olderMessage.showTail(message)),
-                                        gapAbove: gapAbove,
-                                        child: item,
-                                      );
+                                      if (iOS && !kIsDesktop && !kIsWeb) {
+                                        item = TranscriptDynamicsItem(
+                                          dynamics: _dynamics,
+                                          // A sender's run of bubbles moves together: a message's parts, and the
+                                          // messages up to where a tail ends the run
+                                          continuesAbove: !row.isTop ||
+                                              (olderMessage != null &&
+                                                  !olderMessage.isGroupEvent &&
+                                                  !olderMessage.showTail(message)),
+                                          gapAbove: gapAbove,
+                                          child: item,
+                                        );
+                                      }
+                                      if (!animating) _builtRows[row.key] = (inputs: inputs, widget: item);
+                                      return item;
                                     } catch (e, stack) {
                                       Logger.error("Error in SliverAnimatedList itemBuilder at index $index",
                                           error: e, trace: stack);
@@ -1192,6 +1228,9 @@ class MessagesViewState extends State<MessagesView>
               DragDropOverlay(
                 dragging: dropZoneManager.dragging,
               ),
+              // Hidden from screen readers, which have the popup for this, here rather than in the bar: its tooltips are
+              // drawn in this overlay, outside the bar, and would point at buttons the accessibility tree doesn't have
+              if (kIsDesktop) Positioned.fill(child: ExcludeSemantics(child: Overlay(key: hoverBarOverlay))),
             ],
           )),
     );

@@ -28,9 +28,6 @@ class PickedAttachmentsHolder extends StatefulWidget {
 }
 
 class _PickedAttachmentsHolderState extends State<PickedAttachmentsHolder> with ThemeHelpers {
-  // Cache platform check to avoid repeated lookups
-  late final bool _isIOS = SettingsSvc.settings.skin.value == Skins.iOS;
-
   List<PlatformFile> get pickedAttachments =>
       widget.controller != null ? widget.controller!.pickedAttachments : widget.initialAttachments;
 
@@ -47,11 +44,11 @@ class _PickedAttachmentsHolderState extends State<PickedAttachmentsHolder> with 
 
           return ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: _isIOS ? 150 : 100,
-              minHeight: _isIOS ? 150 : 100,
+              maxHeight: iOS ? 150 : 100,
+              minHeight: iOS ? 150 : 100,
             ),
             child: Padding(
-              padding: _isIOS ? EdgeInsets.zero : const EdgeInsets.only(left: 7.5, right: 7.5),
+              padding: iOS ? EdgeInsets.zero : const EdgeInsets.only(left: 7.5, right: 7.5),
               child: CustomScrollView(
                 physics: ThemeSwitcher.getScrollPhysics(),
                 scrollDirection: Axis.horizontal,
@@ -97,11 +94,50 @@ class ComposerSuggestions extends StatefulWidget {
   State<ComposerSuggestions> createState() => _ComposerSuggestionsState();
 }
 
-class _ComposerSuggestionsState extends State<ComposerSuggestions> {
-  late final bool _isIOS = SettingsSvc.settings.skin.value == Skins.iOS;
+class _ComposerSuggestionsState extends State<ComposerSuggestions> with ThemeHelpers {
+  // Only shown with suggestions: while it is, its layout runs again every frame
+  final _portal = OverlayPortalController();
+  late final Worker _matchesWorker;
 
-  // Always shown: what it shows (nothing, most of the time) is up to the Obx inside
-  final _portal = OverlayPortalController()..show();
+  @override
+  void initState() {
+    super.initState();
+    _syncPortal();
+    _matchesWorker = everAll([widget.controller.emojiMatches, widget.controller.mentionMatches], (_) => _syncPortal());
+  }
+
+  @override
+  void dispose() {
+    _matchesWorker.dispose();
+    super.dispose();
+  }
+
+  void _syncPortal() {
+    final show = widget.controller.emojiMatches.isNotEmpty || widget.controller.mentionMatches.isNotEmpty;
+    if (show == _portal.isShowing) return;
+    show ? _portal.show() : _portal.hide();
+  }
+
+  /// [child] popping up from the composer as the suggestions open.
+  Widget _popIn(BuildContext context, Widget child) {
+    final still = SettingsSvc.settings.reduceMotion.value || MediaQuery.disableAnimationsOf(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: still ? Duration.zero : const Duration(milliseconds: 140),
+      curve: Curves.easeOutCubic,
+      builder: (context, shown, child) => Opacity(
+        opacity: shown,
+        child: Transform.scale(
+          scale: 0.92 + 0.08 * shown,
+          alignment: Alignment.bottomCenter,
+          // Scales it as an image. Drawn at each size instead, the text jitters
+          filterQuality: shown < 1 ? FilterQuality.medium : null,
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
 
   Future<void> _selectMention(int index, bool custom) async {
     final controller = widget.controller;
@@ -132,20 +168,23 @@ class _ComposerSuggestionsState extends State<ComposerSuggestions> {
               width: info.childSize.width,
               bottom: info.overlaySize.height - origin.dy,
               // In the field's tap group, so picking one doesn't count as tapping away from the field
-              child: TextFieldTapRegion(
-                child: Obx(() {
-                  if (widget.controller.emojiMatches.isNotEmpty) {
-                    return _EmojiSuggestions(controller: widget.controller, isIOS: _isIOS);
-                  }
-                  if (widget.controller.mentionMatches.isNotEmpty) {
-                    return _MentionSuggestions(
-                      controller: widget.controller,
-                      isIOS: _isIOS,
-                      onSelect: _selectMention,
-                    );
-                  }
-                  return const SizedBox.shrink();
-                }),
+              child: _popIn(
+                context,
+                TextFieldTapRegion(
+                  child: Obx(() {
+                    if (widget.controller.emojiMatches.isNotEmpty) {
+                      return _EmojiSuggestions(controller: widget.controller, isIOS: iOS);
+                    }
+                    if (widget.controller.mentionMatches.isNotEmpty) {
+                      return _MentionSuggestions(
+                        controller: widget.controller,
+                        isIOS: iOS,
+                        onSelect: _selectMention,
+                      );
+                    }
+                    return const SizedBox.shrink();
+                  }),
+                ),
               ),
             ),
           ],

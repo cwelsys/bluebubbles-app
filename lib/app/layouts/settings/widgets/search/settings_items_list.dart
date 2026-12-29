@@ -275,7 +275,8 @@ List<Widget> buildSettingItemList({
           title: "Notification Settings", // Title to search
           searchTags: [
             "Send Notifications on Chat List",
-            "Notify for Reactions",
+            "Notify for Tapbacks",
+            "Reactions",
             "Notification Sound",
             "Text Detection",
             "Hide Message Text",
@@ -352,9 +353,11 @@ List<Widget> buildSettingItemList({
             "Smart Suggestions",
             "Show Replies To Previous Message",
             "Message Options Order",
+            if (kIsDesktop) ...["Hover Actions", "Quick Tapbacks"],
             "Sync Group Chat Icons",
             "Store Last Read Message",
-            "Hide Names in Reaction Details",
+            "Hide Names in Tapback Details",
+            "Reactions",
             "Add Send/Receive Sound",
             "Send/Receive Sound Volume",
             "Auto-open Keyboard",

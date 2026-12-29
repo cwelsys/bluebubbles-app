@@ -166,12 +166,11 @@ class Attachment {
     );
 
     // Handle file system operations on main thread AFTER isolate call
-    String appDocPath = FilesystemSvc.appDocDir.path;
-    String pathName = "$appDocPath/attachments/$oldGuid";
+    String pathName = "${FilesystemSvc.attachmentsPath}/$oldGuid";
     Directory directory = Directory(pathName);
 
     if (directory.existsSync()) {
-      final newDirPath = "$appDocPath/attachments/${newAttachment.guid}";
+      final newDirPath = "${FilesystemSvc.attachmentsPath}/${newAttachment.guid}";
       await directory.rename(newDirPath);
 
       // After the directory rename the file inside still has its old name (the temp transferName).
@@ -180,7 +179,9 @@ class Attachment {
       if (newAttachment.transferName != null) {
         final expectedPath = newAttachment.path; // uses new guid + new transferName
         if (!File(expectedPath).existsSync()) {
-          final files = Directory(newDirPath).listSync().whereType<File>().toList();
+          // A `.part` is a download still being written, which must not appear under the final name until it's done
+          final files =
+              Directory(newDirPath).listSync().whereType<File>().where((f) => !f.path.endsWith('.part')).toList();
           if (files.isNotEmpty) {
             await files.first.rename(expectedPath);
           }
